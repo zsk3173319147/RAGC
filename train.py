@@ -7,7 +7,14 @@ from model import sample_aware_network
 
 if __name__ == '__main__':
 
-    for dataset_name in ["cora"]:
+    # 配置数据集信息
+    HYPERGRAPH_DATASETS = ["hypergraph"]  # 替换为你的超图数据集名称
+    NORMAL_DATASETS = ["cora"]  # 普通图数据集
+    
+    for dataset_name in HYPERGRAPH_DATASETS:  # 改为你的超图数据集
+
+        # 判断是否为超图数据集
+        is_hypergraph = dataset_name in HYPERGRAPH_DATASETS
 
         # setup hyper-parameter
         args = setup_args(dataset_name)
@@ -22,15 +29,27 @@ if __name__ == '__main__':
         ari_list = []
         f1_list = []
 
-        # ten runs with different random seeds
-        for args.seed in range(args.runs):
-            # record results
+        # 指定5个种子：0, 1, 2, 3, 4
+        seeds = [0, 1, 2, 3, 4]
+        
+        for seed in seeds:
+            args.seed = seed
+            print(f"Running with seed: {seed}")
 
             # fix the random seed
             setup_seed(args.seed)
 
-            # load graph data
-            X, y, A, node_num, cluster_num = load_graph_data(dataset_name, show_details=False)
+            # load graph data (支持超图)
+            if is_hypergraph:
+                print(f"加载超图数据集: {dataset_name}")
+                X, y, A, node_num, cluster_num = load_graph_data(
+                    dataset_name, 
+                    show_details=True, 
+                    is_hypergraph=True
+                )
+            else:
+                print(f"加载普通图数据集: {dataset_name}")
+                X, y, A, node_num, cluster_num = load_graph_data(dataset_name, show_details=True)
 
             # build sample aware network
             RAGC = sample_aware_network(
@@ -54,7 +73,7 @@ if __name__ == '__main__':
             args.tao_l = args.tao
 
             # training
-            for epoch in tqdm(range(400), desc="training..."):
+            for epoch in tqdm(range(400), desc=f"training seed {seed}..."):
                 # train mode
                 RAGC.train()
 
@@ -92,6 +111,14 @@ if __name__ == '__main__':
                     Z = (Za + Zb) / 2
                     acc, nmi, ari, f1, P, center = phi(Z, y, cluster_num)
 
+                    # 对齐并分析聚类分配（保存当前种子与epoch的节点级结果）
+                    report = analyze_cluster_assignments(
+                        pred_labels=P, 
+                        true_labels=y, 
+                        save_csv_path=f"cluster_alignment_seed{seed}_epoch{epoch}.csv"
+                    )
+                    print(f"[seed {seed} epoch {epoch}] acc(by alignment)={report['acc']*100:.2f}% wrong={report['num_wrong']}")
+
                     # high confidence samples
                     H, H_mat = high_confidence(Z, center)
 
@@ -109,7 +136,7 @@ if __name__ == '__main__':
                     if acc >= args.acc:
                         args.acc, args.nmi, args.ari, args.f1 = acc, nmi, ari, f1
 
-            print("Training complete")
+            print(f"Seed {seed} complete - ACC: {args.acc:.2f}, NMI: {args.nmi:.2f}, ARI: {args.ari:.2f}, F1: {args.f1:.2f}")
 
             # record results
             file = open("result.csv", "a+")
@@ -129,3 +156,11 @@ if __name__ == '__main__':
         print("{:.2f}, {:.2f}".format(ari_list.mean(), ari_list.std()), file=file)
         print("{:.2f}, {:.2f}".format(f1_list.mean(), f1_list.std()), file=file)
         file.close()
+        
+        print("=" * 50)
+        print("Final Results Summary:")
+        print(f"ACC: {acc_list.mean():.2f} ± {acc_list.std():.2f}")
+        print(f"NMI: {nmi_list.mean():.2f} ± {nmi_list.std():.2f}")
+        print(f"ARI: {ari_list.mean():.2f} ± {ari_list.std():.2f}")
+        print(f"F1:  {f1_list.mean():.2f} ± {f1_list.std():.2f}")
+        print("=" * 50)
